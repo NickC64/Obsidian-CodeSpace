@@ -780,6 +780,8 @@ export class CodeSpaceView extends TextFileView {
 	private searchPanel?: CustomSearchPanel; // 自定义搜索面板
 	private rootEl?: HTMLElement;
 	private cleanupMobileViewportFix?: () => void;
+	private pendingReveal?: { startLine: number; endLine: number };
+	private revealRequestId = 0;
 
 	// 必需方法：告诉 Obsidian 这个视图可以接受哪些扩展名
 	static canAcceptExtension(extension: string): boolean {
@@ -892,6 +894,61 @@ export class CodeSpaceView extends TextFileView {
 		if (this.searchPanel) {
 			this.searchPanel.toggle();
 		}
+	}
+
+	revealLines(startLine: number, endLine: number = startLine): void {
+		if (!Number.isFinite(startLine) || !Number.isFinite(endLine)) return;
+
+		const normalizedStart = Math.max(1, Math.trunc(startLine));
+		const normalizedEnd = Math.max(normalizedStart, Math.trunc(endLine));
+		this.pendingReveal = {
+			startLine: normalizedStart,
+			endLine: normalizedEnd
+		};
+		this.applyPendingReveal();
+		this.schedulePendingReveal(++this.revealRequestId);
+	}
+
+	private schedulePendingReveal(requestId: number, frame: number = 0): void {
+		const ownerWindow = this.rootEl?.ownerDocument.defaultView ?? activeWindow;
+		ownerWindow.requestAnimationFrame(() => {
+			if (requestId !== this.revealRequestId || !this.pendingReveal) return;
+
+			// Give TextFileView two frames to finish replacing the document.
+			// Retry briefly if the requested line is not present yet.
+			if (frame >= 2 && this.applyPendingReveal()) {
+				this.pendingReveal = undefined;
+				return;
+			}
+			if (frame < 60) {
+				this.schedulePendingReveal(requestId, frame + 1);
+			}
+		});
+	}
+
+	private applyPendingReveal(): boolean {
+		if (!this.pendingReveal || !this.editorView) return false;
+
+		const { startLine, endLine } = this.pendingReveal;
+		const doc = this.editorView.state.doc;
+
+		// TextFileView may create the editor before it supplies the file data.
+		// Keep the request pending until the requested line exists.
+		if (doc.lines < startLine) return false;
+
+		const start = doc.line(startLine);
+		const end = doc.line(Math.min(endLine, doc.lines));
+		this.editorView.dispatch({
+			selection: { anchor: start.from, head: end.to },
+			effects: [
+				EditorView.scrollIntoView(start.from, {
+					x: "nearest",
+					y: "center"
+				})
+			]
+		});
+		this.editorView.focus();
+		return true;
 	}
 
 	private getSelectedTextForSearch(): string | null {
@@ -1063,6 +1120,7 @@ export class CodeSpaceView extends TextFileView {
 		// 文件加载完成，清除 dirty 状态
 		this.isDirty = false;
 		this.updateTitle();
+		this.applyPendingReveal();
 	}
 
 	async onOpen(): Promise<void> {
@@ -1196,6 +1254,7 @@ export class CodeSpaceView extends TextFileView {
 		});
 
 		console.debug("Code Space: Editor created with state");
+		this.applyPendingReveal();
 
 		// 创建自定义搜索面板
 		this.searchPanel = new CustomSearchPanel(this.editorView, root);
@@ -1362,6 +1421,8 @@ export class CodeSpaceView extends TextFileView {
 
 		this.cleanupMobileViewportFix?.();
 		this.cleanupMobileViewportFix = undefined;
+		this.revealRequestId++;
+		this.pendingReveal = undefined;
 		this.rootEl = undefined;
 		// 销毁自定义搜索面板
 		if (this.searchPanel) {
@@ -1388,13 +1449,14 @@ export class CodeSpaceView extends TextFileView {
 				changes: { from: 0, to: this.editorView.state.doc.length, insert: data },
 				annotations: [Transaction.addToHistory.of(false)]
 			});
-
 			// dispatch 完成后清除标志（使用 setTimeout 确保在事件循环中执行）
 			const ownerWindow = this.rootEl?.ownerDocument.defaultView ?? activeWindow;
 			ownerWindow.setTimeout(() => {
 				this.isSettingData = false;
 			}, 0);
 		}
+
+		this.applyPendingReveal();
 	}
 
 	clear(): void {

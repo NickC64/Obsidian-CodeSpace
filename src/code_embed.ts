@@ -1,4 +1,4 @@
-import { MarkdownRenderChild, MarkdownRenderer, TFile, EventRef, normalizePath } from "obsidian";
+import { MarkdownRenderChild, MarkdownRenderer, TFile, EventRef, WorkspaceLeaf, normalizePath } from "obsidian";
 import { EditorView } from "@codemirror/view";
 import { EditorState } from "@codemirror/state";
 import { lineNumbers } from "@codemirror/view";
@@ -965,6 +965,21 @@ async function processCodeEmbed(embedEl: HTMLElement, plugin: CodeSpacePlugin, s
 	embedEl.setAttribute("data-code-space-rendered-for", renderKey);
 }
 
+async function openCodeFileAtLines(
+	leaf: WorkspaceLeaf,
+	file: TFile,
+	startLine: number,
+	endLine: number
+): Promise<void> {
+	await leaf.openFile(file);
+	if (startLine <= 0) return;
+
+	const view = leaf.view as unknown as {
+		revealLines?: (start: number, end?: number) => void;
+	};
+	view.revealLines?.(startLine, endLine);
+}
+
 async function renderCodeEmbed(embedEl: HTMLElement, tFile: TFile, plugin: CodeSpacePlugin, renderToken: number, startLine: number = 0, endLine: number = 0) {
 	// Read file content
 	const fullContent = await plugin.app.vault.read(tFile);
@@ -1021,6 +1036,17 @@ async function renderCodeEmbed(embedEl: HTMLElement, tFile: TFile, plugin: CodeS
 		e.preventDefault();
 	});
 
+	const openAtEmbeddedRange = (leaf: WorkspaceLeaf) => {
+		void openCodeFileAtLines(
+			leaf,
+			tFile,
+			startLine > 0 ? effectiveStartLine : 0,
+			useRangeMode ? effectiveEndLine : effectiveStartLine
+		).catch((error: unknown) => {
+			console.error("Code Space: Failed to open embedded source:", error);
+		});
+	};
+
 	// Allow single-click on the header to open the file
 	header.addEventListener("click", (e) => {
 		e.stopPropagation();
@@ -1028,20 +1054,20 @@ async function renderCodeEmbed(embedEl: HTMLElement, tFile: TFile, plugin: CodeS
 		const modKey = e.metaKey || e.ctrlKey;
 		if (modKey && e.shiftKey && !e.altKey) {
 			// 新窗口 (Ctrl+Shift)
-			void plugin.app.workspace.getLeaf("window").openFile(tFile);
+			openAtEmbeddedRange(plugin.app.workspace.getLeaf("window"));
 			return;
 		}
 		if (modKey && !e.shiftKey && e.altKey) {
 			// 分栏 (Ctrl+Alt)
-			void plugin.app.workspace.getLeaf("split").openFile(tFile);
+			openAtEmbeddedRange(plugin.app.workspace.getLeaf("split"));
 			return;
 		}
 		if (modKey && !e.shiftKey && !e.altKey) {
 			// 新标签 (Ctrl)
-			void plugin.app.workspace.getLeaf("tab").openFile(tFile);
+			openAtEmbeddedRange(plugin.app.workspace.getLeaf("tab"));
 			return;
 		}
-		void plugin.app.workspace.getLeaf(false).openFile(tFile);
+		openAtEmbeddedRange(plugin.app.workspace.getLeaf(false));
 	});
 
 	header.createSpan({ cls: "code-embed-filename", text: tFile.name });

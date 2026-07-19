@@ -1,5 +1,4 @@
 import { ItemView, WorkspaceLeaf, TFile, setIcon } from "obsidian";
-import { EditorView } from "@codemirror/view";
 import CodeSpacePlugin from "./main";
 import { parseCodeSymbols, CodeSymbol } from "./code_parser";
 import { CodeSpaceView } from "./code_view";
@@ -171,18 +170,7 @@ export class CodeOutlineView extends ItemView {
 		// Define a minimal interface to satisfy TypeScript
 		interface CodeSpaceViewInterface {
 			file: TFile | null;
-			editorView?: {
-				state: {
-					doc: {
-						line(lineNum: number): { from: number; to: number };
-					};
-				};
-				dispatch(transaction: {
-					selection: { anchor: number; head: number };
-					effects?: unknown[];
-					scrollIntoView?: boolean;
-				}): void;
-			};
+			revealLines(startLine: number, endLine?: number): void;
 		}
 
 		let targetLeaf = leaves.find(leaf => {
@@ -208,25 +196,11 @@ export class CodeOutlineView extends ItemView {
 
 		// 跳转到指定行
 		const view = targetLeaf.view as unknown as CodeSpaceViewInterface;
-		if (view && view.editorView) {
+		if (view && typeof view.revealLines === "function") {
 			console.debug("Code Outline: Jumping to line", symbol.line);
-			// Small delay to ensure view is ready
-			const ownerWindow = targetLeaf.view.containerEl.ownerDocument.defaultView ?? activeWindow;
-			ownerWindow.setTimeout(() => {
-				try {
-					if (!view.editorView) return;
-					const line = view.editorView.state.doc.line(symbol.line);
-					view.editorView.dispatch({
-						selection: { anchor: line.from, head: line.to },
-						effects: [EditorView.scrollIntoView(line.from, { x: "nearest", y: "center" })]
-					});
-					console.debug("Code Outline: Dispatch successful");
-				} catch (error) {
-					console.error("Code Outline: Failed to jump to line:", error);
-				}
-			}, 100);
+			view.revealLines(symbol.line);
 		} else {
-			console.debug("Code Outline: No editorView found");
+			console.debug("Code Outline: View does not support line navigation");
 		}
 	}
 }
